@@ -53,6 +53,9 @@
   const manual = document.getElementById('manual');
   let scanner = null;
   let busy = false;
+  let lastScannedValue = '';
+  let lastScannedAt = 0;
+  const parentOrigin = (() => { try { return document.referrer ? new URL(document.referrer).origin : ''; } catch (_) { return ''; } })();
   let weddingId = new URLSearchParams(location.search).get('weddingId') || '';
 
   function show(message, kind) {
@@ -60,14 +63,23 @@
     statusBox.textContent = message;
   }
   function sendToWeddingCards(value) {
-    if (busy) return;
+    const cleanValue = String(value || '').trim();
+    if (!cleanValue || busy) return;
     if (!window.opener || window.opener.closed) {
-      show('Fungua scanner hii kutoka ndani ya Wedding Cards ili tiketi ithibitishwe.', 'error');
+      show('Fungua scanner hii kupitia kitufe cha QR Check-in ndani ya Wedding Cards.', 'error');
+      return;
+    }
+    if (!parentOrigin) {
+      show('Imeshindikana kuthibitisha ukurasa uliofungua scanner. Rudi Wedding Cards na ufungue scanner tena.', 'error');
       return;
     }
     busy = true;
-    show('Imesomwa. Inatuma tiketi kwa Wedding Cards kuthibitisha...', '');
-    window.opener.postMessage({ type:'WC_QR_SCANNED', value:String(value || ''), weddingId }, '*');
+    show('QR imesomwa. Inatuma tiketi Wedding Cards kwa uthibitisho...', '');
+    window.opener.postMessage({
+      type: 'WC_QR_SCANNED',
+      value: cleanValue,
+      weddingId: weddingId
+    }, parentOrigin);
   }
   async function stopCamera() {
     if (!scanner) return;
@@ -90,10 +102,12 @@
     }
     try {
       scanner = new Html5Qrcode('reader');
-      await scanner.start({ facingMode:'environment' }, { fps:10, qrbox:{width:240,height:240} }, async decoded => {
+      await scanner.start({ facingMode:'environment' }, { fps:10, qrbox:{width:240,height:240} }, decoded => {
+        const now = Date.now();
         if (busy) return;
-        busy = true;
-        await stopCamera();
+        if (decoded === lastScannedValue && now - lastScannedAt < 2500) return;
+        lastScannedValue = decoded;
+        lastScannedAt = now;
         sendToWeddingCards(decoded);
       }, () => {});
       startBtn.disabled = true;
@@ -115,6 +129,7 @@
     sendToWeddingCards(value);
   });
   window.addEventListener('message', async event => {
+    if (event.source !== window.opener || !parentOrigin || event.origin !== parentOrigin) return;
     if (!event.data || event.data.type !== 'WC_CHECKIN_RESULT') return;
     busy = false;
     const result = event.data.result || {};
@@ -122,9 +137,23 @@
     const title = result.status === 'valid' ? 'TIKETI IMETHIBITISHWA' : (result.status === 'already_used' ? 'TIKETI IMESHAKUTUMIKA' : 'TIKETI SI HALALI');
     show(title + (result.attendeeName ? ' — ' + result.attendeeName : '') + '\n' + (result.message || ''), kind);
     if (result.status === 'valid') manual.value = '';
+    // Camera remains active: ready for the next guest after the result is shown.
+    if (result.status === 'valid' || result.status === 'already_used' || result.status === 'invalid') {
+      setTimeout(() => {
+        if (scanner) show('Tayari kwa tiketi inayofuata. Elekeza kamera kwenye QR Code.', 'success');
+      }, 1200);
+    }
   });
-  if (!window.opener) show('Fungua scanner hii kwa kubonyeza Anza Camera Scanner ndani ya Wedding Cards.', 'warning');
-  else show('Scanner iko tayari. Bonyeza Anza Camera.', '');
+  if (!window.opener) {
+    show('Fungua scanner hii kwa kubonyeza Anza Camera Scanner ndani ya Wedding Cards.', 'warning');
+  } else if (!weddingId) {
+    show('Wedding Project haijatumwa. Funga tab hii na ufungue scanner kutoka Wedding Cards.', 'error');
+  } else {
+    show('Inaandaa kamera ya QR Scanner...', '');
+    // Browsers that allow camera startup from the user-opened tab start immediately.
+    // If the browser requires a fresh tap, the visible Anza Camera button remains available.
+    startCamera();
+  }
 })();
 </script>
 </body>
