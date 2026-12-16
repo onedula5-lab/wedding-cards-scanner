@@ -42,14 +42,14 @@
   const statusBox=document.getElementById('status'),startBtn=document.getElementById('startBtn'),stopBtn=document.getElementById('stopBtn'),manual=document.getElementById('manual');
   let scanner=null,busy=false,lastScannedValue='',lastScannedAt=0;
   const parentOrigin=(()=>{try{return document.referrer?new URL(document.referrer).origin:''}catch(_){return ''}})();
-  const weddingId=new URLSearchParams(location.search).get('weddingId')||'';
+  const params=new URLSearchParams(location.search);const weddingId=params.get('weddingId')||'';const diagnostic=params.get('diagnostic')==='1';
   function show(message,kind){statusBox.className='status'+(kind?' '+kind:'');statusBox.textContent=message}
   function sendToWeddingCards(value){
     const clean=String(value||'').trim();if(!clean||busy)return;
     if(!window.opener||window.opener.closed){show('Fungua scanner kupitia kitufe cha QR Check-in ndani ya Wedding Cards.','error');return}
     if(!parentOrigin){show('Imeshindikana kuthibitisha ukurasa uliofungua scanner. Fungua tena kutoka Wedding Cards.','error');return}
     busy=true;show('QR imesomwa. Inatuma token kwa Wedding Cards...','');
-    window.opener.postMessage({type:'WC_QR_SCANNED',value:clean,weddingId},parentOrigin);
+    window.opener.postMessage({type:diagnostic?'WC_QR_DIAGNOSTIC_SCAN':'WC_QR_SCANNED',value:clean,weddingId},parentOrigin);
   }
   async function stopCamera(){if(!scanner)return;const current=scanner;scanner=null;try{await current.stop()}catch(_){}try{current.clear()}catch(_){}startBtn.disabled=false;stopBtn.disabled=true}
   async function startCamera(){
@@ -71,12 +71,31 @@
   document.getElementById('sendManual').addEventListener('click',()=>{const v=manual.value.trim();if(!v){show('Bandika Ticket URL au token kwanza.','warning');return}sendToWeddingCards(v)});
   window.addEventListener('message',event=>{
     if(event.source!==window.opener||!parentOrigin||event.origin!==parentOrigin)return;
-    if(!event.data||event.data.type!=='WC_CHECKIN_RESULT')return;
-    busy=false;const r=event.data.result||{};
-    const ok=r.status==='valid',used=r.status==='already_used';
-    show((ok?'TIKETI IMETHIBITISHWA':used?'TIKETI IMESHAKUTUMIKA':'TIKETI SI HALALI')+(r.attendeeName?' — '+r.attendeeName:'')+'\n'+(r.message||''),ok?'success':used?'warning':'error');
-    if(ok)manual.value='';
-    setTimeout(()=>{if(scanner&&!busy)show('Tayari kwa tiketi inayofuata. Elekeza kamera kwenye QR Code.','success')},1600);
+    if(diagnostic && event.data && event.data.type==='WC_QR_DIAGNOSTIC_RESULT'){
+      busy=false;const r=event.data.result||{};
+      const ok=r.stage==='backend_readonly_check_passed';
+      const kind=ok?'success':(r.stage==='token_not_found_for_wedding'?'warning':'error');
+      const lines=[
+        'DIAGNOSTIC: '+(r.stage||'hakuna stage'),
+        'Backend imepokea: '+(r.received?'NDIYO':'HAIJAJULIKANA'),
+        'Token format: '+(r.tokenFormatValid?'SAHIHI':'HAIJATHIBITISHWA'),
+        'Hash match: '+(r.hashMatched?'NDIYO':'HAPANA'),
+        'Guest found: '+(r.guestFound?'NDIYO':'HAPANA'),
+        'Ticket status: '+(r.ticketStatus||'—'),
+        'Muda wa backend: '+(r.elapsedMs==null?'—':r.elapsedMs+' ms'),
+        r.message||''
+      ];
+      show(lines.join('\\n'),kind);
+      setTimeout(()=>{if(scanner&&!busy)show('Tayari kwa QR nyingine. Diagnostic haisajili check-in.','success')},2500);
+      return;
+    }
+    if(event.data && event.data.type==='WC_CHECKIN_RESULT'){
+      busy=false;const r=event.data.result||{};
+      const ok=r.status==='valid',used=r.status==='already_used';
+      show((ok?'TIKETI IMETHIBITISHWA':used?'TIKETI IMESHAKUTUMIKA':'TIKETI SI HALALI')+(r.attendeeName?' — '+r.attendeeName:'')+'\\n'+(r.message||''),ok?'success':used?'warning':'error');
+      if(ok)manual.value='';
+      setTimeout(()=>{if(scanner&&!busy)show('Tayari kwa tiketi inayofuata. Elekeza kamera kwenye QR Code.','success')},1600);
+    }
   });
   if(!window.opener)show('Fungua scanner hii kupitia kitufe cha Anza Camera Scanner ndani ya Wedding Cards.','warning');
   else if(!weddingId)show('Wedding Project haijatumwa. Funga tab hii na uifungue tena kutoka Wedding Cards.','error');
