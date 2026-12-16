@@ -13,7 +13,10 @@
     header{background:#fff;border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 2px 12px #0000000a}
     h1{font-size:22px;margin:0 0 6px}p{line-height:1.5}.muted{color:#666;font-size:14px;margin:0}
     .panel{background:#fff;border-radius:18px;padding:16px;box-shadow:0 2px 12px #0000000a}
-    #reader{width:100%;min-height:260px;overflow:hidden;border-radius:12px;background:#f3f3f3}
+    #reader{width:100%;min-height:320px;overflow:hidden;border-radius:12px;background:#f3f3f3}
+    #reader video{object-fit:cover!important}
+    #reader__scan_region{min-height:300px!important}
+    #reader__dashboard_section_csr button{padding:10px}
     .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
     button{border:0;border-radius:12px;padding:14px 18px;font-weight:700;font-size:15px;cursor:pointer;min-height:48px}
     button.primary{background:var(--gold);color:white}button.secondary{background:#eee;color:#222}
@@ -55,7 +58,8 @@
   let busy = false;
   let lastScannedValue = '';
   let lastScannedAt = 0;
-  const parentOrigin = (() => { try { return document.referrer ? new URL(document.referrer).origin : ''; } catch (_) { return ''; } })();
+  let parentOrigin = '';
+  let noDecodeTimer = null;
   let weddingId = new URLSearchParams(location.search).get('weddingId') || '';
 
   function show(message, kind) {
@@ -69,17 +73,13 @@
       show('Fungua scanner hii kupitia kitufe cha QR Check-in ndani ya Wedding Cards.', 'error');
       return;
     }
-    if (!parentOrigin) {
-      show('Imeshindikana kuthibitisha ukurasa uliofungua scanner. Rudi Wedding Cards na ufungue scanner tena.', 'error');
-      return;
-    }
     busy = true;
     show('QR imesomwa. Inatuma tiketi Wedding Cards kwa uthibitisho...', '');
     window.opener.postMessage({
       type: 'WC_QR_SCANNED',
       value: cleanValue,
       weddingId: weddingId
-    }, parentOrigin);
+    }, '*');
   }
   async function stopCamera() {
     if (!scanner) return;
@@ -101,15 +101,37 @@
       return;
     }
     try {
-      scanner = new Html5Qrcode('reader');
-      await scanner.start({ facingMode:'environment' }, { fps:10, qrbox:{width:240,height:240} }, decoded => {
+      scanner = new Html5Qrcode('reader', {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        verbose: false,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+      });
+      const scanBox = (viewWidth, viewHeight) => {
+        const side = Math.floor(Math.min(viewWidth, viewHeight) * 0.88);
+        return { width: Math.max(220, Math.min(520, side)), height: Math.max(220, Math.min(520, side)) };
+      };
+      await scanner.start({ facingMode:'environment' }, {
+        fps: 15,
+        qrbox: scanBox,
+        aspectRatio: 1.0,
+        disableFlip: false,
+        videoConstraints: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      }, decoded => {
         const now = Date.now();
         if (busy) return;
         if (decoded === lastScannedValue && now - lastScannedAt < 2500) return;
         lastScannedValue = decoded;
         lastScannedAt = now;
         sendToWeddingCards(decoded);
-      }, () => {});
+      }, decodeError => {
+        // Decode misses are normal while the camera is searching; show guidance only.
+        if (!busy && decodeError && !noDecodeTimer) {
+          noDecodeTimer = setTimeout(() => {
+            noDecodeTimer = null;
+            if (scanner && !busy) show('QR bado haijasomeka. Isogeze karibu, hakikisha QR yote inaonekana na uongeze mwanga.', 'warning');
+          }, 7000);
+        }
+      });
       startBtn.disabled = true;
       stopBtn.disabled = false;
       show('Kamera imeanza. Elekeza kwenye QR Code ya tiketi.', 'success');
@@ -129,9 +151,13 @@
     sendToWeddingCards(value);
   });
   window.addEventListener('message', async event => {
-    if (event.source !== window.opener || !parentOrigin || event.origin !== parentOrigin) return;
+    if (event.source !== window.opener) return;
     if (!event.data || event.data.type !== 'WC_CHECKIN_RESULT') return;
+    // Learn and pin the opener origin from its first valid response; referrer can be blank.
+    if (!parentOrigin) parentOrigin = event.origin;
+    if (event.origin !== parentOrigin) return;
     busy = false;
+    if (noDecodeTimer) { clearTimeout(noDecodeTimer); noDecodeTimer = null; }
     const result = event.data.result || {};
     const kind = result.status === 'valid' ? 'success' : (result.status === 'already_used' ? 'warning' : 'error');
     const title = result.status === 'valid' ? 'TIKETI IMETHIBITISHWA' : (result.status === 'already_used' ? 'TIKETI IMESHAKUTUMIKA' : 'TIKETI SI HALALI');
