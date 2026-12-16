@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="sw">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#806033">
+  <title>Wedding Cards | QR Check-in</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root{color-scheme:light;--gold:#806033;--bg:#f5f6f8;--ink:#242424}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    main{width:min(720px,100%);margin:0 auto;padding:18px 14px 36px}
+    header{background:#fff;border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 2px 12px #0000000a}
+    h1{font-size:22px;margin:0 0 6px}p{line-height:1.5}.muted{color:#666;font-size:14px;margin:0}
+    .panel{background:#fff;border-radius:18px;padding:16px;box-shadow:0 2px 12px #0000000a}
+    #reader{width:100%;min-height:260px;overflow:hidden;border-radius:12px;background:#f3f3f3}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+    button{border:0;border-radius:12px;padding:14px 18px;font-weight:700;font-size:15px;cursor:pointer;min-height:48px}
+    button.primary{background:var(--gold);color:white}button.secondary{background:#eee;color:#222}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .status{padding:13px;border-radius:12px;background:#f1f1f1;margin-top:14px;min-height:48px;overflow-wrap:anywhere}
+    .success{background:#e8f6ed;color:#176b42}.warning{background:#fff4df;color:#805400}.error{background:#fdecec;color:#a11d1d}
+    label{display:block;font-weight:650;margin:16px 0 7px}input{width:100%;padding:14px;border:1px solid #ccc;border-radius:12px;font-size:16px}
+    .small{font-size:12px;color:#777;margin-top:14px}
+    @media(max-width:420px){main{padding:10px}.panel,header{padding:13px}h1{font-size:20px}.actions button{flex:1}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Wedding Cards – QR Check-in</h1>
+    <p class="muted">Standalone scanner. Ruhusu kamera ya kifaa chako ili kusoma tiketi za wageni.</p>
+  </header>
+  <section class="panel">
+    <div id="reader"></div>
+    <div class="actions">
+      <button class="primary" id="startBtn" type="button">Anza Camera</button>
+      <button class="secondary" id="stopBtn" type="button" disabled>Simamisha Camera</button>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite">Inaandaa scanner...</div>
+    <label for="manual">Au bandika Ticket URL / QR Token</label>
+    <input id="manual" autocomplete="off" placeholder="Bandika link au token ya tiketi">
+    <div class="actions"><button class="secondary" id="sendManual" type="button">Tuma Tiketi</button></div>
+    <p class="small">Scanner hii inahitaji HTTPS na ruhusa ya Camera. Uthibitishaji wa tiketi unafanywa na Wedding Cards kupitia ukurasa mkuu uliofungua scanner.</p>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const statusBox = document.getElementById('status');
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const manual = document.getElementById('manual');
+  let scanner = null;
+  let busy = false;
+  let weddingId = new URLSearchParams(location.search).get('weddingId') || '';
+
+  function show(message, kind) {
+    statusBox.className = 'status' + (kind ? ' ' + kind : '');
+    statusBox.textContent = message;
+  }
+  function sendToWeddingCards(value) {
+    if (busy) return;
+    if (!window.opener || window.opener.closed) {
+      show('Fungua scanner hii kutoka ndani ya Wedding Cards ili tiketi ithibitishwe.', 'error');
+      return;
+    }
+    busy = true;
+    show('Imesomwa. Inatuma tiketi kwa Wedding Cards kuthibitisha...', '');
+    window.opener.postMessage({ type:'WC_QR_SCANNED', value:String(value || ''), weddingId }, '*');
+  }
+  async function stopCamera() {
+    if (!scanner) return;
+    const current = scanner;
+    scanner = null;
+    try { await current.stop(); } catch (_) {}
+    try { current.clear(); } catch (_) {}
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+  async function startCamera() {
+    if (scanner) return;
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      show('Kamera inahitaji HTTPS na browser inayoruhusu getUserMedia. Hakikisha unatumia GitHub Pages link ya https://.', 'error');
+      return;
+    }
+    if (typeof Html5Qrcode === 'undefined') {
+      show('Scanner library haijapakia. Hakikisha internet ipo kisha refresh ukurasa.', 'error');
+      return;
+    }
+    try {
+      scanner = new Html5Qrcode('reader');
+      await scanner.start({ facingMode:'environment' }, { fps:10, qrbox:{width:240,height:240} }, async decoded => {
+        if (busy) return;
+        busy = true;
+        await stopCamera();
+        sendToWeddingCards(decoded);
+      }, () => {});
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      show('Kamera imeanza. Elekeza kwenye QR Code ya tiketi.', 'success');
+    } catch (err) {
+      scanner = null;
+      const msg = err && err.name === 'NotAllowedError'
+        ? 'Ruhusa ya kamera imekataliwa. Ruhusu Camera kwenye browser settings kisha refresh.'
+        : 'Kamera haijafunguka: ' + (err && err.message ? err.message : String(err));
+      show(msg, 'error');
+    }
+  }
+  startBtn.addEventListener('click', startCamera);
+  stopBtn.addEventListener('click', async () => { await stopCamera(); show('Kamera imesimamishwa.'); });
+  document.getElementById('sendManual').addEventListener('click', () => {
+    const value = manual.value.trim();
+    if (!value) { show('Bandika Ticket URL au token kwanza.', 'warning'); return; }
+    sendToWeddingCards(value);
+  });
+  window.addEventListener('message', async event => {
+    if (!event.data || event.data.type !== 'WC_CHECKIN_RESULT') return;
+    busy = false;
+    const result = event.data.result || {};
+    const kind = result.status === 'valid' ? 'success' : (result.status === 'already_used' ? 'warning' : 'error');
+    const title = result.status === 'valid' ? 'TIKETI IMETHIBITISHWA' : (result.status === 'already_used' ? 'TIKETI IMESHAKUTUMIKA' : 'TIKETI SI HALALI');
+    show(title + (result.attendeeName ? ' — ' + result.attendeeName : '') + '\n' + (result.message || ''), kind);
+    if (result.status === 'valid') manual.value = '';
+  });
+  if (!window.opener) show('Fungua scanner hii kwa kubonyeza Anza Camera Scanner ndani ya Wedding Cards.', 'warning');
+  else show('Scanner iko tayari. Bonyeza Anza Camera.', '');
+})();
+</script>
+</body>
+</html>
